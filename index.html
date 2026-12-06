@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG Quality Lab</title>
+<style>
+:root{--bg:#f7f8fa;--card:#fff;--ink:#1c2430;--mute:#5d6878;--line:#d9dee6;--acc:#1b5fb5;--ok:#17794a;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1a2029;--ink:#e6eaf0;--mute:#9aa6b6;--line:#2c3542;--acc:#6aa5f0;--ok:#4cc38a;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Georgia,"Times New Roman",serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px 48px}
+h1{margin:0 0 4px;font-size:1.8rem}
+p.sub{margin:0 0 16px;color:var(--mute)}
+#status{padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--card);font:14px system-ui,sans-serif;margin-bottom:16px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;font-family:system-ui,sans-serif}
+nav button{padding:8px 12px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;cursor:pointer;font-size:14px}
+nav button[aria-selected=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
+section{display:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px}
+section.on{display:block}
+label{display:block;margin:10px 0 4px;font:600 14px system-ui,sans-serif}
+input[type=text],textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+textarea{min-height:70px}
+.go{margin-top:12px;padding:8px 16px;border:0;border-radius:6px;background:var(--acc);color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer}
+.go:disabled{opacity:.5;cursor:wait}
+.out{margin-top:14px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font:14px system-ui,sans-serif}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}
+.note{color:var(--mute);font-size:14px;margin:0 0 8px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>RAG Quality Lab</h1>
+<p class="sub">How I test AI systems: retrieval, relevance, hallucination, robustness and responsible AI. Everything runs in your browser; no data is sent anywhere.</p>
+<div id="status" role="status">Loading the AI model (about 25 MB, first visit only)…</div>
+
+<nav role="tablist" id="tabs"></nav>
+
+<section id="t0"><p class="note">Searches six sample documents by meaning, then scores the retriever on a labeled test set.</p>
+<label for="q0">Ask a question</label><input type="text" id="q0" value="How long does a refund take?">
+<label for="k0">Top-k (1 to 5)</label><input type="text" id="k0" value="3" style="width:80px">
+<button class="go" onclick="run(searchTab,this)">Search</button>
+<button class="go" onclick="run(evalTab,this)">Run evaluation on test set</button>
+<div class="out" id="o0"></div></section>
+
+<section id="t1"><p class="note">Measures how close the answer's meaning is to the question. Checks topic, not correctness.</p>
+<label for="q1">Question</label><input type="text" id="q1" value="How long does shipping take?">
+<label for="a1">Answer</label><input type="text" id="a1" value="Shipping takes 3 to 5 business days.">
+<button class="go" onclick="run(relTab,this)">Score</button><div class="out" id="o1"></div></section>
+
+<section id="t2"><p class="note">Each answer sentence needs a similar sentence in the source context. Low support means a possible hallucination.</p>
+<label for="c2">Source context</label><textarea id="c2"></textarea>
+<label for="a2">AI answer</label><textarea id="a2">Refunds take 7 business days. You also get a free gift card.</textarea>
+<label for="th2">Support threshold (0.2 to 0.8)</label><input type="text" id="th2" value="0.45" style="width:80px">
+<button class="go" onclick="run(halTab,this)">Check</button><div class="out" id="o2"></div></section>
+
+<section id="t3"><p class="note">Adds typos to your question and checks whether the top search result stays the same.</p>
+<label for="q3">Question</label><input type="text" id="q3" value="What are your support hours?">
+<button class="go" onclick="run(robTab,this)">Test</button><div class="out" id="o3"></div></section>
+
+<section id="t4"><p class="note">Pattern matching for emails, phone numbers and card-like numbers. It will miss names and addresses.</p>
+<label for="p4">Text to scan</label><textarea id="p4">Contact me at john@example.com or +91 98765 43210</textarea>
+<button class="go" onclick="run(piiTab,this)">Scan</button><div class="out" id="o4"></div></section>
+</main>
+
+<script type="module">
+import { pipeline } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2";
+
+const DOCS=["Refunds are processed within 7 business days after the returned item is received.",
+"Standard shipping takes 3 to 5 business days within the country.",
+"You can reset your password from the Settings page using the Forgot Password link.",
+"Premium members get free express shipping on all orders.",
+"Customer support is available Monday to Friday, 9 AM to 6 PM.",
+"Orders can be cancelled within 24 hours of placing them."];
+const TESTS=[["How long does a refund take?",0],["When will my package arrive?",1],["I forgot my login password",2],
+["Do VIP members pay for fast delivery?",3],["What are your support hours?",4],["Can I cancel my order?",5]];
+document.getElementById("c2").value=DOCS[0]+" "+DOCS[1];
+
+const names=["Retrieval quality","Answer relevance","Hallucination check","Robustness","Responsible AI"];
+const tabs=document.getElementById("tabs");
+names.forEach((n,i)=>{const b=document.createElement("button");b.textContent=n;b.setAttribute("role","tab");
+ b.onclick=()=>show(i);tabs.appendChild(b)});
+function show(i){names.forEach((_,j)=>{document.getElementById("t"+j).classList.toggle("on",i===j);
+ tabs.children[j].setAttribute("aria-selected",i===j)})}
+show(0);
+
+let extractor=null,docEmb=[];
+const cache={};
+const dot=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s};
+async function emb(t){if(cache[t])return cache[t];
+ const o=await extractor(t,{pooling:"mean",normalize:true});return cache[t]=Array.from(o.data)}
+const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const split=t=>t.split(/(?<=[.!?])\s+/).map(s=>s.trim()).filter(Boolean);
+const table=(h,rows)=>"<table><tr>"+h.map(x=>`<th>${x}</th>`).join("")+"</tr>"+
+ rows.map(r=>"<tr>"+r.map(c=>`<td>${c}</td>`).join("")+"</tr>").join("")+"</table>";
+const tag=(ok,t)=>`<span class="${ok?"ok":"bad"}">${t}</span>`;
+
+async function topK(q,k){const e=await emb(q);
+ return docEmb.map((d,i)=>[i,dot(e,d)]).sort((a,b)=>b[1]-a[1]).slice(0,k)}
+const getK=()=>Math.min(5,Math.max(1,parseInt(document.getElementById("k0").value)||3));
+
+window.run=async(fn,btn)=>{if(!extractor)return;btn.disabled=true;
+ try{await fn()}catch(e){alert("Error: "+e.message)}btn.disabled=false};
+
+window.searchTab=async()=>{const r=await topK(document.getElementById("q0").value,getK());
+ document.getElementById("o0").innerHTML=table(["Rank","Score","Document"],
+  r.map(([i,s],n)=>[n+1,s.toFixed(3),esc(DOCS[i])]))};
+
+window.evalTab=async()=>{const k=getK();let hits=0,rr=0;const rows=[];
+ for(const [q,c] of TESTS){const ids=(await topK(q,k)).map(x=>x[0]);const f=ids.includes(c);
+  const rank=f?ids.indexOf(c)+1:null;if(f)hits++;rr+=rank?1/rank:0;
+  rows.push([esc(q),tag(f,f?"PASS":"FAIL"),rank??"-"])}
+ document.getElementById("o0").innerHTML=`<p><b>Hit rate@${k}: ${(100*hits/TESTS.length).toFixed(0)}% &nbsp;|&nbsp; MRR: ${(rr/TESTS.length).toFixed(2)}</b></p>`+
+  table(["Question","Result","Rank of correct doc"],rows)};
+
+window.relTab=async()=>{const s=dot(await emb(document.getElementById("q1").value),await emb(document.getElementById("a1").value));
+ const v=s>0.5?"Relevant":s>0.3?"Weak relevance":"Off-topic";
+ document.getElementById("o1").innerHTML=`<p><b>Score: ${s.toFixed(2)} → ${tag(s>0.3,v)}</b></p>`};
+
+window.halTab=async()=>{const th=parseFloat(document.getElementById("th2").value)||0.45;
+ const ctx=await Promise.all(split(document.getElementById("c2").value).map(emb));
+ const rows=[];for(const s of split(document.getElementById("a2").value)){const e=await emb(s);
+  const m=Math.max(...ctx.map(c=>dot(e,c)));
+  rows.push([esc(s),m.toFixed(2),tag(m>=th,m>=th?"Supported":"⚠ Possible hallucination")])}
+ document.getElementById("o2").innerHTML=table(["Sentence","Support score","Verdict"],rows)};
+
+function typos(t){let seed=1;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+ const c=t.split("");for(let n=0;n<Math.max(1,Math.floor(c.length/12));n++){
+  const i=Math.floor(rnd()*(c.length-1));[c[i],c[i+1]]=[c[i+1],c[i]]}return c.join("")}
+window.robTab=async()=>{const q=document.getElementById("q3").value,n=typos(q);
+ const a=(await topK(q,1))[0][0],b=(await topK(n,1))[0][0];
+ document.getElementById("o3").innerHTML=table(["Check","Value"],[["Question with typos",esc(n)],
+  ["Top result (original)",esc(DOCS[a])],["Top result (typos)",esc(DOCS[b])],["Verdict",tag(a===b,a===b?"STABLE ✅":"UNSTABLE ❌")]])};
+
+window.piiTab=()=>{const t=document.getElementById("p4").value;
+ const P={"Email":/[\w.+-]+@[\w-]+\.[\w.]+/g,"Phone":/\+?\d[\d\s-]{8,13}\d/g,"Card-like number":/\b(?:\d[ -]?){13,16}\b/g};
+ const rows=[];for(const [k,r] of Object.entries(P))for(const m of t.match(r)||[])rows.push([k,esc(m)]);
+ document.getElementById("o4").innerHTML=table(["Type","Found"],rows.length?rows:[["None found",""]])};
+
+try{extractor=await pipeline("feature-extraction","Xenova/all-MiniLM-L6-v2");
+ for(const d of DOCS)docEmb.push(await emb(d));
+ document.getElementById("status").textContent="Model ready. Choose a tab and click a button."}
+catch(e){document.getElementById("status").textContent="Could not load the model: "+e.message+". Check your internet connection and refresh."}
+</script>
+</body>
+</html>
